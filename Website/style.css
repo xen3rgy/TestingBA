@@ -790,13 +790,12 @@ body::after {
   }
 }
 
-/* Smooth Animations */
-* {
+/* Smooth Animations (limited to interactive elements for performance) */
+.btn, .card, .tab-btn, .input-field {
   transition-property: background-color, border-color, color, transform, box-shadow;
   transition-duration: 0.3s;
   transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
 }
-
 /* Focus States - Gold Ring */
 *:focus-visible {
   outline: 3px solid rgba(212, 175, 55, 0.4);

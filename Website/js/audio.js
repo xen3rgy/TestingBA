@@ -16,8 +16,8 @@ function notify(msg) {
   if (typeof showToast === "function") {
     showToast(msg);
   } else {
-    console.log("[Toast]", msg);
-  }
+    if (window.RK_DEBUG) console.log("[Toast]", msg);
+}
 }
 
 // ----------------------------------------------------
@@ -142,6 +142,8 @@ const sttBtn = document.getElementById("sttBtn");
 
 if (sttBtn) {
   sttBtn.addEventListener("click", async () => {
+    sttBtn.disabled = true;
+    sttBtn.setAttribute("aria-busy", "true");
   if (!recordedBlob) {
     notify("Keine Aufnahme vorhanden.");
     return;
@@ -187,7 +189,8 @@ if (sttBtn) {
       dialektDiv.textContent = dialekt;
     } catch (e) {
       console.warn("LLM-Dialekt nicht verfügbar. Fallback wird genutzt.", e);
-      dialektDiv.textContent = toKaerntnerisch(sttText);
+      const fb = toKaerntnerisch(sttText);
+      dialektDiv.textContent = (window.RK_Lexicon ? window.RK_Lexicon.apply(fb) : fb);
     }
 
     notify("Transkription + Dialekt erfolgreich!");
@@ -195,6 +198,9 @@ if (sttBtn) {
   } catch (err) {
     console.error("STT Exception:", err);
     notify("Fehler bei der Transkription. Siehe Konsole.");
+  } finally {
+    sttBtn.disabled = false;
+    sttBtn.removeAttribute("aria-busy");
   }
 });
 
@@ -208,6 +214,8 @@ const ttsBtn = document.getElementById("ttsBtn");
 
 if (ttsBtn) {
   ttsBtn.addEventListener("click", async () => {
+    ttsBtn.disabled = true;
+    ttsBtn.setAttribute("aria-busy", "true");
     const text = (document.getElementById("dialektText")?.textContent || "").trim();
 
     if (!text) {
@@ -251,6 +259,9 @@ if (ttsBtn) {
       const url = URL.createObjectURL(audioBlob);
 
       const audio = new Audio(url);
+      const revoke = () => { try { URL.revokeObjectURL(url); } catch (_) {} };
+      audio.addEventListener("ended", revoke, { once: true });
+      audio.addEventListener("error", revoke, { once: true });
       // Ausgabe-Gerät setzen, wenn unterstützt
       if (selectedOutputId && typeof audio.setSinkId === "function") {
         try {
@@ -260,8 +271,13 @@ if (ttsBtn) {
         }
       }
 
-      audio.play();
-      notify("Dialekt-Audio abgespielt.");
+      try {
+        await audio.play();
+        notify("Dialekt-Audio abgespielt.");
+      } catch (e) {
+        console.warn("Audio play blocked:", e);
+        notify("Audio konnte nicht automatisch abgespielt werden (Browser-Policy). Bitte manuell starten.");
+      }
     } catch (err) {
       console.error("TTS Exception:", err);
       notify("Fehler bei der TTS-Ausgabe. Siehe Konsole.");
