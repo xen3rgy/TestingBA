@@ -164,11 +164,14 @@
   </div>
 </div>
 
-          <div class="flex flex-wrap gap-3 mb-6">
-            <button id="recBtn" type="button" class="btn-ghost btn-sm">🔴 Aufnahme</button>
-            <button id="sttBtn" type="button" class="btn-ghost btn-sm">📝 STT</button>
-            <button id="ttsBtn" type="button" class="btn-ghost btn-sm">🔊 TTS</button>
+          <div class="flex flex-wrap items-center gap-3 mb-4">
+            <button id="recBtn" type="button" class="btn btn-ghost btn-sm">🔴 Aufnahme</button>
+            <span id="recTimer" class="badge hidden" aria-live="polite">00:00</span>
+            <button id="recClearBtn" type="button" class="btn btn-ghost btn-sm hidden" aria-label="Aufnahme zurücksetzen">♻️ Reset</button>
+            <button id="sttBtn" type="button" class="btn btn-ghost btn-sm">📝 STT</button>
+            <button id="ttsBtn" type="button" class="btn btn-ghost btn-sm">🔊 TTS</button>
           </div>
+          <audio id="recPreview" class="w-full hidden mb-6" controls></audio>
           <div class="space-y-4">
             <div>
               <div class="text-xs font-semibold mb-2 text-gray-600 dark:text-gray-400">Whisper-Text (Mock)</div>
@@ -555,7 +558,11 @@
               <option value="new">Neueste</option>
             </select>
 
-            <button
+                        <button type="button" id="corpusExportJson" class="btn btn-ghost btn-xs admin-only" title="Export als JSON (Backup)">⬇️ Export JSON</button>
+            <button type="button" id="corpusExportCsv" class="btn btn-ghost btn-xs admin-only" title="Export als CSV (Excel)">⬇️ Export CSV</button>
+            <button type="button" id="corpusImportBtn" class="btn btn-ghost btn-xs admin-only" title="Import (Backup wiederherstellen)">⬆️ Import</button>
+            <input id="corpusImportFile" type="file" accept="application/json" class="hidden" />
+<button
               type="button"
               id="corpusClear"
               class="btn btn-ghost btn-xs text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/20 admin-only"

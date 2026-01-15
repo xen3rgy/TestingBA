@@ -6,6 +6,9 @@
 let mediaRecorder = null;
 let audioChunks = [];
 let recordedBlob = null;
+let recordedUrl = null;
+let recTimerInterval = null;
+let recStartTs = 0;
 
 // Ausgewählte Geräte (aus LocalStorage laden)
 let selectedInputId = localStorage.getItem("rk-audio-input-id") || "";
@@ -21,6 +24,22 @@ function notify(msg) {
 }
 
 // ----------------------------------------------------
+
+function formatMs(ms) {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+}
+
+function setHidden(el, hidden) {
+  if (!el) return;
+  el.classList.toggle('hidden', !!hidden);
+}
+
+function safeRevoke(url) {
+  try { if (url) URL.revokeObjectURL(url); } catch (_) {}
+}
 // DEVICE SELECTION (Input/Output)
 // ----------------------------------------------------
 
@@ -97,6 +116,40 @@ async function initAudioDevices() {
 
 const recBtn = document.getElementById("recBtn");
 
+const recTimerEl = document.getElementById("recTimer");
+const recPreviewEl = document.getElementById("recPreview");
+const recClearBtn = document.getElementById("recClearBtn");
+
+function clearRecordingUI() {
+  if (recTimerInterval) { clearInterval(recTimerInterval); recTimerInterval = null; }
+  recStartTs = 0;
+  if (recTimerEl) recTimerEl.textContent = "00:00";
+  setHidden(recTimerEl, true);
+  safeRevoke(recordedUrl);
+  recordedUrl = null;
+  recordedBlob = null;
+  audioChunks = [];
+  if (recPreviewEl) { recPreviewEl.pause?.(); recPreviewEl.removeAttribute("src"); recPreviewEl.load?.(); }
+  setHidden(recPreviewEl, true);
+  setHidden(recClearBtn, true);
+  if (recBtn) {
+    recBtn.classList.remove("btn-recording");
+    recBtn.textContent = "🔴 Aufnahme";
+  }
+  // Optional: reset outputs
+  const sttOut = document.getElementById("sttText");
+  const dialOut = document.getElementById("dialektText");
+  if (sttOut) sttOut.textContent = "—";
+  if (dialOut) dialOut.textContent = "—";
+}
+
+if (recClearBtn) {
+  recClearBtn.addEventListener("click", () => {
+    clearRecordingUI();
+    notify("Aufnahme zurückgesetzt.");
+  });
+}
+
 if (recBtn) {
   recBtn.addEventListener("click", async () => {
     if (!mediaRecorder || mediaRecorder.state === "inactive") {
@@ -115,22 +168,61 @@ if (recBtn) {
 
         mediaRecorder.onstop = () => {
           recordedBlob = new Blob(audioChunks, { type: "audio/webm" });
+
+          // Preview
+          safeRevoke(recordedUrl);
+          recordedUrl = URL.createObjectURL(recordedBlob);
+          if (recPreviewEl) {
+            recPreviewEl.src = recordedUrl;
+            recPreviewEl.currentTime = 0;
+            setHidden(recPreviewEl, false);
+          }
+
+          // Stop timer + show reset
+          if (recTimerInterval) { clearInterval(recTimerInterval); recTimerInterval = null; }
+          if (recTimerEl) {
+            recTimerEl.textContent = formatMs(Date.now() - recStartTs);
+            setHidden(recTimerEl, false);
+          }
+          setHidden(recClearBtn, false);
+
           notify("Audio erfolgreich aufgenommen.");
-          recBtn.textContent = "Record";
+          recBtn.classList.remove("btn-recording");
+          recBtn.textContent = "🔴 Aufnahme";
           stream.getTracks().forEach((t) => t.stop());
         };
 
         mediaRecorder.start();
-        recBtn.textContent = "Stop";
+        recStartTs = Date.now();
+        // Reset previous recording (so STT can't accidentally use the old one while recording)
+        recordedBlob = null;
+        safeRevoke(recordedUrl);
+        recordedUrl = null;
+        if (recPreviewEl) { recPreviewEl.removeAttribute("src"); recPreviewEl.load?.(); }
+
+        if (recTimerEl) {
+          recTimerEl.textContent = "00:00";
+          setHidden(recTimerEl, false);
+        }
+        if (recTimerInterval) clearInterval(recTimerInterval);
+        recTimerInterval = setInterval(() => {
+          if (recTimerEl) recTimerEl.textContent = formatMs(Date.now() - recStartTs);
+        }, 250);
+
+        setHidden(recClearBtn, true);
+        setHidden(recPreviewEl, true);
+
+        recBtn.textContent = "⏹️ Stop";
+        recBtn.classList.add("btn-recording");
         notify("Recording gestartet...");
-      } catch (err) {
+} catch (err) {
         notify("Fehler: Kein Mikrofon oder Zugriff verweigert.");
         console.error(err);
       }
     } else {
       mediaRecorder.stop();
-      notify("Recording gestoppt.");
-    }
+      notify("Recording wird beendet...");
+}
   });
 }
 
@@ -142,12 +234,13 @@ const sttBtn = document.getElementById("sttBtn");
 
 if (sttBtn) {
   sttBtn.addEventListener("click", async () => {
+    if (!recordedBlob) {
+      notify("Keine Aufnahme vorhanden.");
+      return;
+    }
     sttBtn.disabled = true;
     sttBtn.setAttribute("aria-busy", "true");
-  if (!recordedBlob) {
-    notify("Keine Aufnahme vorhanden.");
-    return;
-  }
+
 
   const apiKey = localStorage.getItem("rk-api-key");
   if (!apiKey) {
@@ -214,35 +307,37 @@ const ttsBtn = document.getElementById("ttsBtn");
 
 if (ttsBtn) {
   ttsBtn.addEventListener("click", async () => {
-    ttsBtn.disabled = true;
-    ttsBtn.setAttribute("aria-busy", "true");
     const text = (document.getElementById("dialektText")?.textContent || "").trim();
 
-    if (!text) {
+    if (!text || text === "—") {
       notify("Kein Text zum Vorlesen vorhanden.");
       return;
     }
 
-    const elevenKey = localStorage.getItem("rk-eleven-key");
-    const voiceId = localStorage.getItem("rk-eleven-voice") || "EXAVITQu4vr4xnSDxMaL";
-
-    if (!elevenKey) {
-      notify("Bitte ElevenLabs-Key eintragen.");
-      return;
-    }
-
-    notify("TTS wird generiert...");
+    ttsBtn.disabled = true;
+    ttsBtn.setAttribute("aria-busy", "true");
 
     try {
+      const elevenKey = localStorage.getItem("rk-eleven-key");
+      const voiceId = localStorage.getItem("rk-eleven-voice") || "EXAVITQu4vr4xnSDxMaL";
+
+      if (!elevenKey) {
+        notify("Kein ElevenLabs API-Key gesetzt (Einstellungen).");
+        return;
+      }
+
+      notify("TTS wird generiert...");
+
       const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`, {
         method: "POST",
         headers: {
           "xi-api-key": elevenKey,
           "Content-Type": "application/json",
-          accept: "audio/mpeg"
+          "Accept": "audio/mpeg"
         },
         body: JSON.stringify({
           text,
+          voice_settings: { stability: 0.4, similarity_boost: 0.85 },
           model_id: "eleven_multilingual_v2"
         })
       });
@@ -262,6 +357,7 @@ if (ttsBtn) {
       const revoke = () => { try { URL.revokeObjectURL(url); } catch (_) {} };
       audio.addEventListener("ended", revoke, { once: true });
       audio.addEventListener("error", revoke, { once: true });
+
       // Ausgabe-Gerät setzen, wenn unterstützt
       if (selectedOutputId && typeof audio.setSinkId === "function") {
         try {
@@ -281,9 +377,13 @@ if (ttsBtn) {
     } catch (err) {
       console.error("TTS Exception:", err);
       notify("Fehler bei der TTS-Ausgabe. Siehe Konsole.");
+    } finally {
+      ttsBtn.disabled = false;
+      ttsBtn.removeAttribute("aria-busy");
     }
   });
 }
+
 
 // ----------------------------------------------------
 // Init aufrufen

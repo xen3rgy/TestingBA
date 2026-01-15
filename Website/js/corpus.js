@@ -44,6 +44,111 @@
     const emptyState = document.getElementById('corpusEmpty');
     const clearBtn = document.getElementById('corpusClear');
     const sortSelect = document.getElementById('corpusSort');
+    const exportJsonBtn = document.getElementById('corpusExportJson');
+    const exportCsvBtn = document.getElementById('corpusExportCsv');
+    const importBtn = document.getElementById('corpusImportBtn');
+    const importFile = document.getElementById('corpusImportFile');
+    const toastEl = document.getElementById('toast');
+    let toastTimeout = null;
+
+    function notify(msg, tone = 'info') {
+      if (!toastEl) return alert(msg);
+      toastEl.textContent = msg;
+      toastEl.classList.remove('hidden');
+      toastEl.classList.toggle('border-emerald-400', tone === 'success');
+      toastEl.classList.toggle('border-amber-400', tone === 'info');
+      toastEl.classList.toggle('border-red-400', tone === 'error');
+      clearTimeout(toastTimeout);
+      toastTimeout = setTimeout(() => toastEl.classList.add('hidden'), 4200);
+    }
+
+    function downloadBlob(blob, filename) {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => { try { URL.revokeObjectURL(url); } catch (_) {} }, 2500);
+    }
+
+    function exportAsJson() {
+      const payload = {
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        entries: entries,
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+      downloadBlob(blob, `rk-community-backup-${stamp}.json`);
+      notify('Backup exportiert (JSON).', 'success');
+    }
+
+    function escapeCsv(val) {
+      const s = String(val ?? '');
+      if (/[",\n\r]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
+      return s;
+    }
+
+    function exportAsCsv() {
+      const header = ['id','hochdeutsch','kaerntnerisch','quelle','datum','likes','likedBy'];
+      const rows = entries.map(e => [
+        e.id,
+        e.hd,
+        e.dialect,
+        e.source || '',
+        e.created || '',
+        Number.isFinite(e.likes) ? e.likes : 0,
+        Array.isArray(e.likedBy) ? e.likedBy.join('|') : ''
+      ].map(escapeCsv).join(','));
+      const csv = [header.join(','), ...rows].join('\n');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+      const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+      downloadBlob(blob, `rk-community-backup-${stamp}.csv`);
+      notify('Backup exportiert (CSV).', 'success');
+    }
+
+    function normalizeEntry(e) {
+      if (!e || typeof e !== 'object') return null;
+      const hd = String(e.hd ?? '').trim();
+      const dialect = String(e.dialect ?? '').trim();
+      if (!hd || !dialect) return null;
+      return {
+        id: String(e.id ?? (Date.now() + '-' + Math.random().toString(16).slice(2))),
+        hd,
+        dialect,
+        source: String(e.source ?? ''),
+        created: e.created ? String(e.created) : new Date().toISOString(),
+        likes: Number.isFinite(e.likes) ? e.likes : 0,
+        likedBy: Array.isArray(e.likedBy) ? e.likedBy.map(String) : [],
+      };
+    }
+
+    async function importFromFile(file) {
+      try {
+        const text = await file.text();
+        const data = JSON.parse(text);
+        const arr = Array.isArray(data) ? data : (Array.isArray(data.entries) ? data.entries : null);
+        if (!arr) throw new Error('Ungültiges Backup-Format');
+        const normalized = arr.map(normalizeEntry).filter(Boolean);
+        if (!normalized.length) throw new Error('Keine gültigen Einträge im Backup');
+
+        if (!confirm(`Import ersetzt die aktuellen ${entries.length} Einträge durch ${normalized.length} Einträge. Fortfahren?`)) {
+          return;
+        }
+        entries = normalized;
+        saveEntries(entries);
+        updateCounter();
+        render();
+        notify('Backup importiert.', 'success');
+      } catch (err) {
+        console.error('[corpus] import failed', err);
+        notify('Import fehlgeschlagen: ' + (err?.message || err), 'error');
+      } finally {
+        if (importFile) importFile.value = '';
+      }
+    }
 
     const clientId = getClientId();
 
@@ -236,6 +341,32 @@
       sortSelect.addEventListener('change', function () {
         sortMode = sortSelect.value;
         render();
+      });
+    }
+
+
+    // Backup/Export (Admin only UI is handled via .admin-only)
+    if (exportJsonBtn) {
+      exportJsonBtn.addEventListener('click', () => {
+        if (!isAdmin()) { alert('Nur Admin darf exportieren.'); return; }
+        exportAsJson();
+      });
+    }
+    if (exportCsvBtn) {
+      exportCsvBtn.addEventListener('click', () => {
+        if (!isAdmin()) { alert('Nur Admin darf exportieren.'); return; }
+        exportAsCsv();
+      });
+    }
+    if (importBtn && importFile) {
+      importBtn.addEventListener('click', () => {
+        if (!isAdmin()) { alert('Nur Admin darf importieren.'); return; }
+        importFile.click();
+      });
+      importFile.addEventListener('change', () => {
+        const file = importFile.files && importFile.files[0];
+        if (!file) return;
+        importFromFile(file);
       });
     }
 
